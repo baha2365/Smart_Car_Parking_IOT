@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Smart Parking</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="page">
+    <header class="top">
+      <div class="heading">
+        <h1>Parking availability</h1>
+        <p class="sub" id="updated">Connecting…</p>
+      </div>
+      <div class="counts" aria-live="polite">
+        <div class="count free"><span class="num" id="freeCount">–</span><span class="lbl">free</span></div>
+        <div class="count occ"><span class="num" id="occCount">–</span><span class="lbl">occupied</span></div>
+      </div>
+    </header>
+
+    <div id="notice" class="notice" role="status" hidden></div>
+
+    <section class="lot-card" aria-label="Parking lot map">
+      <svg id="lot" role="img" aria-label="Map of parking spaces" preserveAspectRatio="xMidYMid meet" hidden></svg>
+      <div id="empty" class="empty" hidden></div>
+    </section>
+
+    <footer class="legend" aria-label="Legend">
+      <span class="key"><i class="sw free"></i>Free space</span>
+      <span class="key"><i class="sw occ"></i>Occupied space</span>
+      <span class="key" id="unknownKey" hidden><i class="sw unk"></i>No live data</span>
+    </footer>
+  </main>
+
+  <noscript><p class="notice">This page needs JavaScript to show live parking data.</p></noscript>
+  <script src="app.js"></script>
+</body>
+</html>

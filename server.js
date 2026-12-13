@@ -1,0 +1,222 @@
+'use strict';
+
+const express = require('express');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { VisionWorker } = require('./vision-worker');
+
+// ------------------------------------------------------------------ config
+const PORT = Number(process.env.PORT) || 3000;
+const UPLOAD_TOKEN = process.env.UPLOAD_TOKEN || ''; // optional shared secret with the ESP32-CAM
+const STALE_AFTER_SECONDS = Number(process.env.STALE_AFTER_SECONDS) || 35; // ~3 missed pictures
+const SLOTS_FILE = path.resolve(process.env.SLOTS_FILE || path.join(__dirname, 'parking_slots.json'));
+const FRAMES_DIR = path.join(__dirname, 'frames');
+const MAX_FRAME_BYTES = 4 * 1024 * 1024;
+const PYTHON = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+
+// ------------------------------------------------------------------ frames dir
+// Start clean: nothing from a previous run is left on disk.
+fs.mkdirSync(FRAMES_DIR, { recursive: true });
+for (const f of fs.readdirSync(FRAMES_DIR)) {
+  if (f.startsWith('frame-')) fs.rmSync(path.join(FRAMES_DIR, f), { force: true });
+}
+
+// ------------------------------------------------------------------ layout (the slots you drew)
+let layoutCache = { mtimeMs: -1, value: null };
+
+function loadLayout() {
+  let st;
+  try {
+    st = fs.statSync(SLOTS_FILE);
+  } catch {
+    layoutCache = { mtimeMs: -1, value: null };
+    return null;
+  }
+  if (st.mtimeMs === layoutCache.mtimeMs) return layoutCache.value;
+
+  let value = null;
+  try {
+    const raw = fs.readFileSync(SLOTS_FILE);
+    const data = JSON.parse(raw.toString('utf8'));
+    // New format: {"width","height","slots":[[[x,y],...],...]}; old format: [[[x,y],...],...]
+    const list = Array.isArray(data) ? data : data.slots;
+    const slots = list.map((pts, i) => ({
+      id: i + 1,
+      points: pts.map((p) => [Number(p[0]), Number(p[1])]),
+    }));
+    const ok =
+      slots.length > 0 && slots.every((s) => s.points.length >= 3 && s.points.every((p) => p.every(Number.isFinite)));
+    if (ok) {
+      value = {
+        version: crypto.createHash('sha1').update(raw).digest('hex').slice(0, 12),
+        width: Array.isArray(data) ? null : Number(data.width) || null,
+        height: Array.isArray(data) ? null : Number(data.height) || null,
+        slots,
+      };
+    } else {
+      console.warn(`[layout] ${SLOTS_FILE} has no valid slots`);
+    }
+  } catch (e) {
+    console.warn(`[layout] cannot read ${SLOTS_FILE}: ${e.message}`);
+  }
+  layoutCache = { mtimeMs: st.mtimeMs, value };
+  return value;
+}
+
+// ------------------------------------------------------------------ state
+const state = {
+  lastFrameAt: null, // when the last picture arrived from the camera
+  detectedAt: null, // when the last analysis finished
+  layoutVersion: null, // which slot layout that analysis used
+  occupied: new Set(), // ids of occupied slots
+  cars: 0,
+  workerReady: false,
+  lastError: null,
+};
+
+// ------------------------------------------------------------------ vision worker
+const worker = new VisionWorker({
+  python: PYTHON,
+  script: path.join(__dirname, 'vision', 'detector.py'),
+  cwd: path.join(__dirname, 'vision'),
+  env: { SLOTS_FILE },
+});
+
+const ts = () => new Date().toLocaleTimeString('en-GB');
+
+worker.on('log', (line) => console.log(`[vision] ${line}`));
+worker.on('ready', () => {
+  state.workerReady = true;
+  state.lastError = null;
+  console.log(`[${ts()}] Vision worker ready (YOLO model loaded)`);
+});
+worker.on('down', (why, retryMs) => {
+  state.workerReady = false;
+  state.lastError = why;
+  console.error(`[${ts()}] ${why}. Restarting in ${retryMs / 1000}s`);
+});
+worker.on('failure', (message) => {
+  state.lastError = message;
+  console.error(`[${ts()}] Detection failed: ${message}`);
+});
+worker.on('result', (r) => {
+  state.occupied = new Set(r.slots.filter((s) => s.occupied).map((s) => s.id));
+  state.layoutVersion = r.layoutVersion;
+  state.cars = r.cars;
+  state.detectedAt = Date.now();
+  state.lastError = null;
+  const free = r.slots.length - state.occupied.size;
+  console.log(
+    `[${ts()}] ${free} free / ${state.occupied.size} occupied (${r.cars} vehicles seen, ${r.totalMs} ms)`
+  );
+});
+worker.start();
+
+// ------------------------------------------------------------------ app
+const app = express();
+app.disable('x-powered-by');
+
+function checkToken(req, res, next) {
+  if (UPLOAD_TOKEN && req.get('X-Upload-Token') !== UPLOAD_TOKEN) {
+    return res.status(401).json({ ok: false, error: 'bad token' });
+  }
+  next();
+}
+
+let frameSeq = 0;
+
+// The ESP32-CAM POSTs the raw JPEG here every ~10 seconds.
+app.post(
+  '/upload',
+  checkToken,
+  express.raw({ type: () => true, limit: MAX_FRAME_BYTES }),
+  (req, res) => {
+    const buf = req.body;
+    if (!Buffer.isBuffer(buf) || buf.length < 1000 || buf[0] !== 0xff || buf[1] !== 0xd8) {
+      return res.status(400).json({ ok: false, error: 'body must be a JPEG image' });
+    }
+    const file = path.join(FRAMES_DIR, `frame-${Date.now()}-${++frameSeq}.jpg`);
+    try {
+      fs.writeFileSync(file + '.part', buf);
+      fs.renameSync(file + '.part', file); // atomic: the worker never sees a half-written file
+    } catch (e) {
+      console.error(`[${ts()}] cannot save frame: ${e.message}`);
+      return res.status(500).json({ ok: false, error: 'cannot save frame' });
+    }
+    state.lastFrameAt = Date.now();
+    console.log(`[${ts()}] picture received (${(buf.length / 1024).toFixed(0)} KB) from ${req.ip}`);
+    worker.submit(file); // analysed in the background, file deleted afterwards
+    res.status(202).json({ ok: true });
+  }
+);
+
+app.get('/api/layout', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const layout = loadLayout();
+  if (!layout) return res.status(404).json({ error: 'no parking slots defined yet' });
+  res.json(layout);
+});
+
+app.get('/api/status', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const layout = loadLayout();
+  const now = Date.now();
+  const ageSeconds = state.detectedAt ? Math.round((now - state.detectedAt) / 1000) : null;
+
+  let status;
+  if (!layout) status = 'no-layout';
+  else if (!state.detectedAt || state.layoutVersion !== layout.version) status = 'waiting';
+  else if (ageSeconds > STALE_AFTER_SECONDS) status = 'stale';
+  else status = 'live';
+
+  const body = {
+    status, // live | stale | waiting | no-layout
+    layoutVersion: layout ? layout.version : null,
+    ageSeconds,
+    occupiedIds: status === 'live' ? [...state.occupied] : [],
+  };
+  if (status === 'live') {
+    body.summary = {
+      total: layout.slots.length,
+      occupied: state.occupied.size,
+      free: layout.slots.length - state.occupied.size,
+    };
+  }
+  res.json(body);
+});
+
+app.get('/health', (req, res) =>
+  res.json({
+    ok: true,
+    workerReady: state.workerReady,
+    lastFrameAt: state.lastFrameAt,
+    lastError: state.lastError,
+  })
+);
+
+app.use(express.static(path.join(__dirname, 'public')));
+
+const server = app.listen(PORT, '0.0.0.0', () => {
+  console.log(`\nSmart Parking server running on port ${PORT}`);
+  console.log(`  Web page (this laptop): http://localhost:${PORT}`);
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const ni of list || []) {
+      if (ni.family === 'IPv4' && !ni.internal) {
+        console.log(`  Same Wi-Fi/LAN:         http://${ni.address}:${PORT}`);
+        console.log(`  ESP32-CAM upload URL:   http://${ni.address}:${PORT}/upload`);
+      }
+    }
+  }
+  if (!loadLayout()) console.log('\n  No parking slots yet - run:  python vision/draw_slots.py --help');
+  console.log('');
+});
+
+function shutdown() {
+  worker.stop();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 1500).unref();
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

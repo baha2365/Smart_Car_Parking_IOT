@@ -1,0 +1,191 @@
+:root {
+  --bg: #f4f5f7;
+  --card: #ffffff;
+  --text: #1f2430;
+  --muted: #6b7280;
+  --border: #e5e7eb;
+
+  --free: #4cd983;        /* lit green */
+  --free-ink: #0a3d20;    /* slot number on green */
+  --occ: #ee5a52;         /* lit red */
+  --occ-ink: #ffffff;     /* car icon on red */
+  --unk: #dcdcdc;         /* "no data" grey, like the empty cinema seats */
+
+  --warn-bg: #fff4d6;
+  --warn-text: #6b4a00;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 8px 24px rgba(16, 24, 40, 0.06);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1115;
+    --card: #171a21;
+    --text: #eceef3;
+    --muted: #9aa1b2;
+    --border: #262b36;
+    --unk: #343a47;
+    --warn-bg: #3a2f10;
+    --warn-text: #ffd978;
+    --shadow: none;
+  }
+}
+
+* { box-sizing: border-box; }
+
+[hidden] { display: none !important; }
+
+html, body { margin: 0; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Open Sans", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+
+.page {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 24px 16px 32px;
+}
+
+/* ---------- header ---------- */
+.top {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.6rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.sub {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.counts { display: flex; gap: 10px; }
+
+.count {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--border);
+}
+
+.count .num { font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.count .lbl { color: var(--muted); font-size: 0.85rem; }
+.count.free .num { color: #1f9d55; }
+.count.occ .num { color: #d93c35; }
+
+@media (prefers-color-scheme: dark) {
+  .count.free .num { color: var(--free); }
+  .count.occ .num { color: var(--occ); }
+}
+
+/* ---------- notice ---------- */
+.notice {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: 0.92rem;
+}
+
+/* ---------- lot ---------- */
+.lot-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+  padding: 20px 16px;
+}
+
+#lot {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 72vh;
+}
+
+.cell {
+  transition: fill 0.4s ease, stroke 0.4s ease;
+  fill: var(--unk);
+  stroke: var(--unk);
+}
+.cell[data-state="free"]     { fill: var(--free); stroke: var(--free); }
+.cell[data-state="occupied"] { fill: var(--occ);  stroke: var(--occ); }
+
+.mark { pointer-events: none; transition: opacity 0.3s ease; }
+.mark-num {
+  fill: var(--free-ink);
+  font-weight: 700;
+  text-anchor: middle;
+  dominant-baseline: central;
+  font-family: inherit;
+}
+.mark-car .body { fill: var(--occ-ink); }
+.mark-car .cut  { fill: var(--occ); }
+
+/* show only the mark that fits the cell's state */
+.slot-marks[data-state="free"] .mark-car,
+.slot-marks[data-state="occupied"] .mark-num,
+.slot-marks[data-state="unknown"] .mark-car,
+.slot-marks[data-state="unknown"] .mark-num { opacity: 0; }
+
+.empty {
+  padding: 40px 12px;
+  text-align: center;
+  color: var(--muted);
+}
+.empty strong { display: block; color: var(--text); margin-bottom: 6px; font-size: 1.05rem; }
+.empty code {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 0.85rem;
+}
+
+/* ---------- legend (same idea as the cinema picture) ---------- */
+.legend {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin-top: 18px;
+  font-size: 0.95rem;
+}
+.key { display: inline-flex; align-items: center; gap: 10px; }
+.sw {
+  display: inline-block;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
+.sw.free { background: var(--free); box-shadow: 0 0 10px color-mix(in srgb, var(--free) 70%, transparent); }
+.sw.occ  { background: var(--occ);  box-shadow: 0 0 10px color-mix(in srgb, var(--occ) 70%, transparent); }
+.sw.unk  { background: var(--unk); }
+
+@media (max-width: 520px) {
+  h1 { font-size: 1.3rem; }
+  .counts { width: 100%; }
+  .count { flex: 1; justify-content: center; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cell, .mark { transition: none; }
+}
