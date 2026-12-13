@@ -9,19 +9,22 @@
       closes again after a few seconds.
     * 4-digit display: "11:20" = 11 free lots out of 20 lots.
       The numbers come from the laptop server, through the ESP32 DevKit,
-      which sends one short line such as  11,20  every second to this Uno's RX pin (D0).
-      "--:--" means: no numbers yet (server / ESP32 / camera not ready).
+      which sends one short line such as  11,20  every second to this Uno's pin A5.
+      The total is simply the number of slots you drew with draw_slots.py.
+      Other screens:  "----"  nothing arrives from the ESP32 (wire TX2 -> A5 / GND / ESP32 not running)
+                      "Err"   the ESP32 is running but cannot reach the laptop server
+                      "--.--" server reached, but no fresh camera result yet
 
-  TEST WITHOUT THE ESP32: unplug the wire on D0, open Serial Monitor (9600 baud,
-  line ending "Newline"), type  11,20  and press Enter. The display shows 11:20.
+  TEST WITHOUT THE ESP32: open Serial Monitor (9600 baud, line ending "Newline"),
+  type  11,20  and press Enter. The display shows 11.20.
   Type  0,20  and put your hand in front of the sensor: the display shows FULL.
-
-  IMPORTANT: unplug the wire on D0 while you UPLOAD to the Uno, otherwise the upload fails.
+  (The Serial Monitor also prints everything the Uno receives from the ESP32.)
 
   See WIRING.md for every wire.
 */
 
 #include <Servo.h>
+#include <SoftwareSerial.h>
 
 // =====================================================================
 //  1) WHICH DISPLAY DO YOU HAVE?   (see WIRING.md, step 1)
@@ -51,7 +54,7 @@ const int EXIT_CLOSED_ANGLE  = 0;
 const int EXIT_OPEN_ANGLE    = 90;
 const unsigned long SERVO_STEP_MS = 8;       // smaller = faster barrier movement
 
-const unsigned long DATA_TIMEOUT_MS = 15000; // no numbers from the ESP32 for this long -> show "--:--"
+const unsigned long DATA_TIMEOUT_MS = 15000; // nothing from the ESP32 for this long -> show "----"
 
 // Bare display only: how many segments may be lit at the same moment.
 // 3 keeps every Uno pin well under its 40 mA limit (with 220 ohm resistors).
@@ -61,12 +64,17 @@ const uint8_t SEGMENTS_AT_ONCE = 3;
 // =====================================================================
 //  3) PINS  (must match WIRING.md)
 // =====================================================================
-// D0 = RX  <- ESP32 TX2 (GPIO17)     D1 = TX -> USB (Serial Monitor messages)
+// D0, D1 = USB (uploading + Serial Monitor) - leave them free
+const uint8_t PIN_FROM_ESP32  = A5;   // <- ESP32 TX2 (GPIO17), one-way, 9600 baud
 const uint8_t PIN_ECHO        = 2;    // HC-SR04 ECHO (needs pin 2 or 3: interrupt)
 const uint8_t PIN_TRIG        = 3;    // HC-SR04 TRIG
 const uint8_t PIN_ENTRY_SERVO = A2;
 const uint8_t PIN_EXIT_SERVO  = A3;
 const uint8_t PIN_EXIT_BUTTON = A4;   // other button leg to GND (no resistor needed)
+
+// Receive-only serial port on A5. (SoftwareSerial wants a TX pin too; it is never used,
+// so we give it pin 1, which the USB serial already drives.)
+SoftwareSerial esp32Link(PIN_FROM_ESP32, 1);
 
 #if DISPLAY_TYPE == DISPLAY_BARE
 //                              A  B  C  D  E  F   G   DP
@@ -77,6 +85,9 @@ const uint8_t DIGIT_PINS[4] = { 12,    13,    A0,    A1 };
 const uint8_t PIN_TM_CLK = 4;
 const uint8_t PIN_TM_DIO = 5;
 #endif
+
+// What we last heard from the ESP32 (declared up here so the Arduino IDE knows it early)
+enum LinkState { NO_ESP32, NO_SERVER, NO_RESULT, LIVE };
 
 // One barrier = one servo. (Declared up here so the Arduino IDE knows it before any function.)
 struct Barrier {
@@ -94,7 +105,7 @@ struct Barrier {
 // =====================================================================
 // One byte per digit: bit0=A, bit1=B ... bit6=G, bit7=DP (the dot / colon)
 const uint8_t DIGIT_FONT[10] = { 0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F };
-const uint8_t CH_DASH = 0x40, CH_F = 0x71, CH_U = 0x3E, CH_L = 0x38;
+const uint8_t CH_DASH = 0x40, CH_F = 0x71, CH_U = 0x3E, CH_L = 0x38, CH_E = 0x79, CH_R = 0x50;
 const uint8_t SEPARATOR = 0x80;      // dot after digit 2 (bare display) or the colon (TM1637)
 
 volatile uint8_t shown[4] = { CH_DASH, CH_DASH | SEPARATOR, CH_DASH, CH_DASH };
@@ -107,7 +118,9 @@ void showNumbers(int freeLots, int totalLots) {
   setDisplay(DIGIT_FONT[freeLots / 10], DIGIT_FONT[freeLots % 10] | SEPARATOR,
              DIGIT_FONT[totalLots / 10], DIGIT_FONT[totalLots % 10]);
 }
-void showDashes() { setDisplay(CH_DASH, CH_DASH | SEPARATOR, CH_DASH, CH_DASH); }
+void showDashes() { setDisplay(CH_DASH, CH_DASH | SEPARATOR, CH_DASH, CH_DASH); }   // "--.--"
+void showNoEsp32() { setDisplay(CH_DASH, CH_DASH, CH_DASH, CH_DASH); }               // "----"
+void showErr()     { setDisplay(CH_E, CH_R, CH_R, 0); }                              // "Err "
 void showFull()   { setDisplay(CH_F, CH_U, CH_L, CH_L); }
 
 #if DISPLAY_TYPE == DISPLAY_BARE
@@ -198,39 +211,68 @@ void displayRefresh() {}   // nothing to do, the TM1637 chip refreshes itself
 #endif
 
 // =====================================================================
-//  Numbers from the ESP32  (one line per second: "11,20"  or  "-")
+//  Numbers from the ESP32  (one line per second)
+//     "11,20" -> 11 free of 20        "-" -> server has no fresh result
+//     "?"     -> ESP32 cannot reach the laptop server
 // =====================================================================
+LinkState link = NO_ESP32;
 int  freeLots = -1, totalLots = -1;
-unsigned long lastDataAt = 0;
-bool haveData = false;
+unsigned long lastLineAt = 0;
+bool everHeardEsp32 = false;
 
-void readEsp32Line() {
-  static char line[16];
-  static uint8_t len = 0;
-  while (Serial.available()) {
-    char c = Serial.read();
+void setLink(LinkState s, const __FlashStringHelper* why) {
+  if (s != link) Serial.println(why);
+  link = s;
+  lastLineAt = millis();
+  everHeardEsp32 = true;
+}
+
+void handleLine(const char* line, bool fromEsp32) {
+  int f, t;
+  if (sscanf(line, "%d,%d", &f, &t) == 2 && f >= 0 && t > 0 && f <= t) {
+    if (link != LIVE || f != freeLots || t != totalLots) {
+      Serial.print(fromEsp32 ? F("ESP32 says: ") : F("Typed: "));
+      Serial.print(f); Serial.print(F(" free of ")); Serial.println(t);
+    }
+    freeLots = f; totalLots = t;
+    link = LIVE; lastLineAt = millis(); everHeardEsp32 = true;
+  } else if (line[0] == '-') {
+    setLink(NO_RESULT, F("ESP32 OK, but the server has no fresh result yet (camera/YOLO/slots)"));
+  } else if (line[0] == '?') {
+    setLink(NO_SERVER, F("ESP32 OK, but it cannot reach the laptop server"));
+  } else if (line[0] != '\0') {
+    // Garbage here usually means: no common GND between Uno and ESP32, or a loose wire.
+    Serial.print(F("Unreadable line: ")); Serial.println(line);
+  }
+}
+
+// Collects characters from one port and handles each complete line.
+void readLinesFrom(Stream& in, char* line, uint8_t& len, bool fromEsp32) {
+  while (in.available()) {
+    char c = in.read();
     if (c == '\r') continue;
     if (c != '\n') {
-      if (len < sizeof(line) - 1) line[len++] = c;
+      if (len < 15) line[len++] = c;
       continue;
     }
     line[len] = '\0';
     len = 0;
-
-    int f, t;
-    if (sscanf(line, "%d,%d", &f, &t) == 2 && f >= 0 && t > 0 && f <= t) {
-      if (!haveData || f != freeLots || t != totalLots) {
-        Serial.print(F("Server says: ")); Serial.print(f); Serial.print(F(" free of ")); Serial.println(t);
-      }
-      freeLots = f; totalLots = t; haveData = true; lastDataAt = millis();
-    } else if (line[0] == '-') {          // ESP32 is fine, but the server has no fresh result
-      if (haveData) Serial.println(F("Server has no fresh result (camera/YOLO not ready)"));
-      haveData = false; lastDataAt = millis();
-    }
+    handleLine(line, fromEsp32);
   }
 }
 
-bool dataIsFresh() { return haveData && (millis() - lastDataAt < DATA_TIMEOUT_MS); }
+void readEsp32Line() {
+  static char fromEsp[16], typed[16];
+  static uint8_t espLen = 0, typedLen = 0;
+  readLinesFrom(esp32Link, fromEsp, espLen, true);   // the ESP32 on A5
+  readLinesFrom(Serial, typed, typedLen, false);     // you, typing in the Serial Monitor
+  if (everHeardEsp32 && link != NO_ESP32 && millis() - lastLineAt > DATA_TIMEOUT_MS) {
+    Serial.println(F("Nothing from the ESP32 for 15 s - check the TX2 -> A5 wire and GND"));
+    link = NO_ESP32;
+  }
+}
+
+bool dataIsFresh()   { return link == LIVE; }
 bool parkingIsFull() { return dataIsFresh() && freeLots == 0; }
 
 // =====================================================================
@@ -280,8 +322,9 @@ Barrier exitGate  = { "Exit",     PIN_EXIT_SERVO,  EXIT_CLOSED_ANGLE,  EXIT_OPEN
 void barrierBegin(Barrier& b) {
   b.angle = b.target = b.closedAngle;
   b.isOpen = false;
+  b.servo.write(b.angle);          // set the angle first, so attaching does not jump to 90
   b.servo.attach(b.pin);
-  b.servo.write(b.angle);
+  b.lastStepAt = millis();
 }
 
 void barrierOpen(Barrier& b, bool open) {
@@ -292,7 +335,14 @@ void barrierOpen(Barrier& b, bool open) {
 }
 
 void barrierUpdate(Barrier& b) {
-  if (b.angle == b.target || millis() - b.lastStepAt < SERVO_STEP_MS) return;
+  if (b.angle == b.target) {
+    // Arrived: switch the servo signal off. The arm stays where it is, and the servo
+    // cannot twitch or buzz while it waits.
+    if (b.servo.attached() && millis() - b.lastStepAt > 600) b.servo.detach();
+    return;
+  }
+  if (millis() - b.lastStepAt < SERVO_STEP_MS) return;
+  if (!b.servo.attached()) { b.servo.write(b.angle); b.servo.attach(b.pin); }
   b.lastStepAt = millis();
   b.angle += (b.target > b.angle) ? 1 : -1;
   b.servo.write(b.angle);
@@ -307,9 +357,10 @@ unsigned long exitCloseAt = 0;
 unsigned long showFullUntil = 0;
 
 void setup() {
-  Serial.begin(9600);               // RX = numbers from ESP32, TX = messages to Serial Monitor
+  Serial.begin(9600);               // USB: messages to (and test input from) the Serial Monitor
+  esp32Link.begin(9600);            // A5: numbers from the ESP32
   displayBegin();
-  showDashes();
+  showNoEsp32();
 
   pinMode(PIN_TRIG, OUTPUT);
   digitalWrite(PIN_TRIG, LOW);
@@ -371,9 +422,13 @@ void handleExit() {
 }
 
 void updateDisplay() {
-  if (millis() < showFullUntil) showFull();
-  else if (dataIsFresh())       showNumbers(freeLots, totalLots);
-  else                          showDashes();
+  if (millis() < showFullUntil) { showFull(); return; }
+  switch (link) {
+    case LIVE:      showNumbers(freeLots, totalLots); break;  // "04.05" = 4 free of 5
+    case NO_RESULT: showDashes();  break;                     // "--.--" server OK, no fresh result
+    case NO_SERVER: showErr();     break;                     // "Err"   ESP32 can't reach the laptop
+    default:        showNoEsp32(); break;                     // "----"  nothing from the ESP32
+  }
 }
 
 void loop() {

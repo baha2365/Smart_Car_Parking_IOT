@@ -126,6 +126,9 @@ function checkToken(req, res, next) {
 }
 
 let frameSeq = 0;
+// The newest camera picture, kept in memory only (never on disk), so draw_slots.py can
+// draw the slots on exactly what the ESP32-CAM sees:  GET /api/latest.jpg
+let latestFrame = null; // { buf, at, from }
 
 // The ESP32-CAM POSTs the raw JPEG here every ~10 seconds.
 app.post(
@@ -146,11 +149,21 @@ app.post(
       return res.status(500).json({ ok: false, error: 'cannot save frame' });
     }
     state.lastFrameAt = Date.now();
+    latestFrame = { buf, at: state.lastFrameAt, from: req.ip };
     console.log(`[${ts()}] picture received (${(buf.length / 1024).toFixed(0)} KB) from ${req.ip}`);
     worker.submit(file); // analysed in the background, file deleted afterwards
     res.status(202).json({ ok: true });
   }
 );
+
+app.get('/api/latest.jpg', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!latestFrame) {
+    return res.status(404).type('text').send('No picture from the ESP32-CAM yet. Power it on and wait 10 seconds.');
+  }
+  res.set('X-Picture-Age-Seconds', String(Math.round((Date.now() - latestFrame.at) / 1000)));
+  res.type('jpeg').send(latestFrame.buf);
+});
 
 app.get('/api/layout', (req, res) => {
   res.set('Cache-Control', 'no-store');
@@ -192,6 +205,7 @@ app.get('/health', (req, res) =>
     ok: true,
     workerReady: state.workerReady,
     lastFrameAt: state.lastFrameAt,
+    cameraAddress: latestFrame ? latestFrame.from : null,
     lastError: state.lastError,
   })
 );
@@ -209,7 +223,8 @@ const server = app.listen(PORT, '0.0.0.0', () => {
       }
     }
   }
-  if (!loadLayout()) console.log('\n  No parking slots yet - run:  python vision/draw_slots.py --help');
+  console.log(`  Draw slots on the camera picture:  python vision/draw_slots.py`);
+  if (!loadLayout()) console.log('\n  No parking slots yet - run the line above once the camera is sending pictures');
   console.log('');
 });
 

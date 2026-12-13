@@ -1,9 +1,13 @@
 """Draw the parking slots on a picture from the ESP32-CAM and save them.
 
 Examples
-  python vision/draw_slots.py --esp http://192.168.1.60/capture     # grab a picture from the ESP32-CAM
+  python vision/draw_slots.py                                        # newest ESP32-CAM picture (server must be running)
+  python vision/draw_slots.py --esp http://192.168.1.60/capture     # ask the ESP32-CAM directly
   python vision/draw_slots.py --image parking.jpg                    # use a picture file
   python vision/draw_slots.py --camera 0                             # laptop webcam (testing only)
+
+By default the picture comes from the running server (npm start): it is the last picture the
+ESP32-CAM uploaded, i.e. exactly what YOLO looks at. Start the server and the camera first.
 
 Add --new to start from an empty layout instead of editing the existing one.
 
@@ -20,6 +24,7 @@ Slot numbers shown here are the numbers shown on the web page.
 import argparse
 import os
 import sys
+import urllib.error
 import urllib.request
 
 import cv2
@@ -35,6 +40,24 @@ WINDOW = "Draw Parking Slots"
 def grab_from_esp(url):
     with urllib.request.urlopen(url, timeout=15) as resp:
         data = np.frombuffer(resp.read(), np.uint8)
+    return cv2.imdecode(data, cv2.IMREAD_COLOR)
+
+
+def grab_from_server(base):
+    url = base.rstrip("/") + "/api/latest.jpg"
+    print(f"Getting the newest ESP32-CAM picture from {url}")
+    try:
+        with urllib.request.urlopen(url, timeout=15) as resp:
+            age = resp.headers.get("X-Picture-Age-Seconds")
+            data = np.frombuffer(resp.read(), np.uint8)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"{e.read().decode('utf-8', 'replace')} (HTTP {e.code})") from None
+    except urllib.error.URLError as e:
+        raise RuntimeError(
+            f"server not reachable at {base} ({e.reason}). Start it with 'npm start' first."
+        ) from None
+    if age is not None:
+        print(f"Picture is {age} s old.")
     return cv2.imdecode(data, cv2.IMREAD_COLOR)
 
 
@@ -54,7 +77,10 @@ def get_frame(args):
         return cv2.imdecode(np.fromfile(args.image, np.uint8), cv2.IMREAD_COLOR)
     if args.esp:
         return grab_from_esp(args.esp)
-    return grab_from_camera(args.camera)
+    if args.camera is not None:
+        print("Using the LAPTOP webcam (testing only) - these slots will not match the ESP32-CAM.")
+        return grab_from_camera(args.camera)
+    return grab_from_server(args.server)
 
 
 def centroid(poly):
@@ -72,7 +98,9 @@ def main():
     src = ap.add_mutually_exclusive_group()
     src.add_argument("--esp", help="ESP32-CAM capture URL, e.g. http://192.168.1.60/capture")
     src.add_argument("--image", help="path to a picture file")
-    src.add_argument("--camera", type=int, default=0, help="webcam index (default 0)")
+    src.add_argument("--camera", type=int, help="laptop webcam index, e.g. 0 (testing only)")
+    ap.add_argument("--server", default="http://localhost:3000",
+                    help="Smart Parking server to take the newest ESP32-CAM picture from (default %(default)s)")
     ap.add_argument("--out", default=DEFAULT_OUT, help="where to save parking_slots.json")
     ap.add_argument("--new", action="store_true", help="start with no slots instead of editing the saved ones")
     args = ap.parse_args()
