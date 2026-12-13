@@ -51,6 +51,18 @@ body {
 }
 
 /* ---------- header ---------- */
+.back {
+  display: inline-block;
+  margin-bottom: 8px;
+  color: #1f4fd1;
+  font-weight: 600;
+  font-size: 0.92rem;
+  text-decoration: none;
+}
+.back:hover { text-decoration: underline; }
+.place { margin: 2px 0 0; font-weight: 600; font-size: 0.95rem; }
+@media (prefers-color-scheme: dark) { .back { color: #8fb0ff; } }
+
 .top {
   display: flex;
   align-items: flex-end;

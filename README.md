@@ -22,7 +22,9 @@ newer picture replaces one that is still waiting, and the `frames/` folder is em
 | `server.js`, `vision-worker.js` | Node backend (receives pictures, runs the Python worker, serves the API and page) |
 | `vision/detector.py` | YOLO worker (model loaded once, started by Node) |
 | `vision/draw_slots.py` | Draw/edit parking slots on a camera picture |
-| `public/` | The web page (`index.html`, `style.css`, `app.js`) |
+| `public/index.html`, `map.js`, `map.css` | Start page: OpenStreetMap map of Almaty (Leaflet) with the parking marker |
+| `public/parking.html`, `app.js`, `style.css` | Parking view: the seat-style map of the spaces |
+| `public/parking-config.js` | Name, address and map position of the parking (change it here) |
 | `esp32_cam_parking/` | Arduino sketch for the ESP32-CAM |
 | `parking_slots.json` | Created by `draw_slots.py` |
 
@@ -64,7 +66,9 @@ server notices the change by itself - no restart needed.
 npm start
 ```
 
-It prints the page address and the upload URL. Open `http://localhost:3000`. People on the same Wi-Fi
+It prints the page address and the upload URL. Open `http://localhost:3000`: you see the Almaty map
+first; click the parking marker, then **Open parking** to see the spaces. The map needs internet
+(Leaflet and the map pictures load from the web); the parking view and the ESP32 APIs do not. People on the same Wi-Fi
 use `http://<laptop-ip>:3000`. If other devices cannot connect (or the camera cannot upload), allow
 Node.js / port 3000 through the Windows firewall.
 

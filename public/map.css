@@ -1,0 +1,103 @@
+/* Styles for the map page (index.html). Colours come from style.css. */
+
+body.map-page {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+}
+
+.map-top {
+  padding: 14px 18px;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+}
+.map-top h1 { font-size: 1.35rem; }
+
+#map {
+  flex: 1;
+  min-height: 300px;
+}
+
+.map-error {
+  max-width: 520px;
+  margin: 40px auto;
+  padding: 20px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  text-align: center;
+}
+.map-error strong { display: block; margin-bottom: 6px; }
+.map-error .open-btn { margin-top: 14px; }
+
+/* ---------- the parking marker ---------- */
+.pin-wrap { background: none; border: none; }
+
+.pin {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 34px;
+  border-radius: 17px;
+  border: 2px solid #fff;
+  background: #8a909c;
+  color: #fff;
+  font-weight: 700;
+  font-size: 15px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+}
+.pin::after { /* little arrow pointing at the exact spot */
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -9px;
+  transform: translateX(-50%);
+  border: 8px solid transparent;
+  border-top-color: #fff;
+  border-bottom: 0;
+}
+.pin-p {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: #fff;
+  color: #1f4fd1;
+  font-size: 15px;
+}
+.pin[data-state="free"]     { background: #1f9d55; }
+.pin[data-state="occupied"] { background: #d93c35; }
+
+/* ---------- the popup ---------- */
+.pop { font-family: "Open Sans", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+.pop-name { font-weight: 700; font-size: 1rem; color: #1f2430; }
+.pop-addr { color: #6b7280; font-size: 0.85rem; margin-top: 2px; }
+.pop-status {
+  margin: 10px 0 12px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-weight: 600;
+  background: #eef0f3;
+  color: #4b5160;
+}
+.pop-status[data-state="free"]     { background: #e3f7eb; color: #0a5a2e; }
+.pop-status[data-state="occupied"] { background: #fde6e5; color: #9b1c16; }
+
+/* shared button (popup and error box) */
+a.open-btn,
+.leaflet-container a.open-btn {
+  display: inline-block;
+  padding: 8px 14px;
+  border-radius: 9px;
+  background: #1f4fd1;
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+}
+a.open-btn:hover { background: #173ea6; }
+.leaflet-popup-content a.open-btn { display: block; text-align: center; }

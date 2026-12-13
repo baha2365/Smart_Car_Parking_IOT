@@ -15,6 +15,13 @@
     unknownKey: $('unknownKey'),
   };
 
+  // name and address of this parking, from parking-config.js (the same file the map uses)
+  const P = window.PARKING_CONFIG;
+  if (P) {
+    $('placeName').textContent = `${P.name} · ${P.address}`;
+    document.title = `${P.name} · Smart Parking`;
+  }
+
   let layoutVersion = null;
   let cells = []; // [{ id, poly, marks }]
   let fetchedAt = 0; // when the last good status arrived (ms)

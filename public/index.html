@@ -3,37 +3,33 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Smart Parking</title>
+  <title>Smart Parking · Almaty map</title>
+  <!-- Leaflet (open-source map library) from a CDN. The laptop needs internet for this and for the map tiles. -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="map.css">
 </head>
-<body>
-  <main class="page">
-    <header class="top">
-      <div class="heading">
-        <h1>Parking availability</h1>
-        <p class="sub" id="updated">Connecting…</p>
-      </div>
-      <div class="counts" aria-live="polite">
-        <div class="count free"><span class="num" id="freeCount">–</span><span class="lbl">free</span></div>
-        <div class="count occ"><span class="num" id="occCount">–</span><span class="lbl">occupied</span></div>
-      </div>
-    </header>
+<body class="map-page">
+  <header class="map-top">
+    <div>
+      <h1>Smart Parking Almaty</h1>
+      <p class="sub">Choose a parking on the map to see its free spaces</p>
+    </div>
+  </header>
 
-    <div id="notice" class="notice" role="status" hidden></div>
+  <div id="map" aria-label="Map of Almaty with parkings"></div>
 
-    <section class="lot-card" aria-label="Parking lot map">
-      <svg id="lot" role="img" aria-label="Map of parking spaces" preserveAspectRatio="xMidYMid meet" hidden></svg>
-      <div id="empty" class="empty" hidden></div>
-    </section>
+  <!-- shown only if Leaflet could not load (no internet) -->
+  <div id="mapError" class="map-error" hidden>
+    <strong>The map could not load.</strong>
+    The map needs an internet connection. You can still open the parking directly:
+    <a class="open-btn" href="parking.html">Open parking</a>
+  </div>
 
-    <footer class="legend" aria-label="Legend">
-      <span class="key"><i class="sw free"></i>Free space</span>
-      <span class="key"><i class="sw occ"></i>Occupied space</span>
-      <span class="key" id="unknownKey" hidden><i class="sw unk"></i>No live data</span>
-    </footer>
-  </main>
-
-  <noscript><p class="notice">This page needs JavaScript to show live parking data.</p></noscript>
-  <script src="app.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script src="parking-config.js"></script>
+  <script src="map.js"></script>
 </body>
 </html>
