@@ -1,5 +1,5 @@
 node_modules/
 frames/
 __pycache__/
-parking_slots.json
 *.pt
+.smartParking
