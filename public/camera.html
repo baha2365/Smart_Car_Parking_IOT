@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Camera view - Smart Parking</title>
+  <style>
+    :root { --bg: #f4f5f7; --card: #fff; --text: #1f2430; --muted: #6b7280; --border: #e5e7eb;
+            --ok: #1a7f45; --warn-bg: #fff4d6; --warn-text: #6b4a00; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #0f1115; --card: #171a21; --text: #eceef3; --muted: #9aa1b2; --border: #262b36;
+              --ok: #4cd983; --warn-bg: #3a2f10; --warn-text: #ffd978; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text);
+           font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    main { max-width: 960px; margin: 0 auto; padding: 20px 16px 40px; }
+    a { color: inherit; }
+    .top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    h1 { margin: 4px 0; font-size: 22px; }
+    .sub { color: var(--muted); margin: 0; }
+    .sub.ok { color: var(--ok); }
+    button { font: inherit; padding: 8px 16px; border-radius: 8px; border: 1px solid var(--border);
+             background: var(--card); color: var(--text); cursor: pointer; }
+    .notice { background: var(--warn-bg); color: var(--warn-text); padding: 10px 14px;
+              border-radius: 8px; margin-top: 14px; }
+    .frame { margin-top: 14px; background: var(--card); border: 1px solid var(--border);
+             border-radius: 12px; padding: 8px; min-height: 200px; display: grid; place-items: center; }
+    .frame img { display: block; width: 100%; height: auto; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="top">
+      <div>
+        <a href="./">&larr; Back to map</a>
+        <h1>What the camera sees</h1>
+        <p class="sub" id="info">Taking a picture…</p>
+      </div>
+      <button type="button" onclick="location.reload()">New picture</button>
+    </div>
+    <div id="notice" class="notice" hidden></div>
+    <div class="frame"><img id="photo" alt="Camera picture" hidden><span id="wait">Loading…</span></div>
+  </main>
+
+  <script>
+    (async () => {
+      const info = document.getElementById('info');
+      const notice = document.getElementById('notice');
+      const img = document.getElementById('photo');
+      const wait = document.getElementById('wait');
+      const started = Date.now();
+      try {
+        const res = await fetch('/api/camera.jpg?t=' + started, { cache: 'no-store' });
+        if (!res.ok) throw new Error(await res.text());
+        const blob = await res.blob();
+        img.src = URL.createObjectURL(blob);
+        img.onload = () => {
+          img.hidden = false;
+          wait.hidden = true;
+          const size = img.naturalWidth + ' × ' + img.naturalHeight + ' px, ' + Math.round(blob.size / 1024) + ' KB';
+          const time = new Date().toLocaleTimeString('en-GB');
+          if (res.headers.get('X-Picture-Source') === 'live') {
+            info.textContent = 'Live picture taken at ' + time + ' (' + size + ', ' + (Date.now() - started) + ' ms)';
+            info.className = 'sub ok';
+          } else {
+            const age = res.headers.get('X-Picture-Age-Seconds');
+            info.textContent = 'Last uploaded picture, ' + age + ' s old (' + size + ')';
+            notice.textContent = 'Could not get a live picture: ' + (res.headers.get('X-Camera-Error') || 'unknown reason');
+            notice.hidden = false;
+          }
+        };
+      } catch (e) {
+        wait.textContent = 'No picture';
+        info.textContent = '';
+        notice.textContent = e.message;
+        notice.hidden = false;
+      }
+    })();
+  </script>
+</body>
+</html>

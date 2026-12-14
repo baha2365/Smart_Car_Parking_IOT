@@ -177,6 +177,46 @@ app.get('/api/latest.jpg', (req, res) => {
   res.type('jpeg').send(latestFrame.buf);
 });
 
+// A FRESH picture on every request: the server asks the ESP32-CAM for one (http://<cam-ip>/capture).
+// The camera's address is learned from its uploads, or set with CAMERA_URL=http://172.20.10.5 in .env.
+// If the camera does not answer, the last uploaded picture is sent instead.
+//   GET /api/camera.jpg      (the page that shows it: /camera)
+function cameraBaseUrl() {
+  if (process.env.CAMERA_URL) return process.env.CAMERA_URL.replace(/\/+$/, '');
+  if (!latestFrame || !latestFrame.from) return null;
+  const ip = latestFrame.from.replace(/^::ffff:/, ''); // IPv4 address written as IPv6 by Node
+  return ip.includes(':') ? `http://[${ip}]` : `http://${ip}`;
+}
+
+app.get('/api/camera.jpg', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const base = cameraBaseUrl();
+  let why = 'camera address not known yet (no upload received and no CAMERA_URL set)';
+  if (base) {
+    try {
+      const r = await fetch(`${base}/capture`, { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (r.ok && buf.length > 1000 && buf[0] === 0xff && buf[1] === 0xd8) {
+        res.set('X-Picture-Source', 'live');
+        res.set('X-Picture-Age-Seconds', '0');
+        return res.type('jpeg').send(buf);
+      }
+      why = `camera at ${base} answered HTTP ${r.status} without a JPEG`;
+    } catch (e) {
+      why = `camera at ${base} did not answer (${e.name === 'TimeoutError' ? 'timeout' : e.message})`;
+    }
+  }
+  res.set('X-Camera-Error', why);
+  if (!latestFrame) {
+    return res.status(503).type('text').send(`No picture: ${why}. Power on the ESP32-CAM and wait 10 seconds.`);
+  }
+  res.set('X-Picture-Source', 'last-upload');
+  res.set('X-Picture-Age-Seconds', String(Math.round((Date.now() - latestFrame.at) / 1000)));
+  res.type('jpeg').send(latestFrame.buf);
+});
+
+app.get('/camera', (req, res) => res.sendFile(path.join(__dirname, 'public', 'camera.html')));
+
 app.get('/api/layout', (req, res) => {
   res.set('Cache-Control', 'no-store');
   const layout = loadLayout();
