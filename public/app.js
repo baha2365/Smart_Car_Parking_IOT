@@ -15,12 +15,17 @@
     unknownKey: $('unknownKey'),
   };
 
-  // name and address of this parking, from parking-config.js (the same file the map uses)
-  const P = window.PARKING_CONFIG;
-  if (P) {
-    $('placeName').textContent = `${P.name} · ${P.address}`;
-    document.title = `${P.name} · Smart Parking`;
-  }
+  // name and address of this parking, from the database (parking.html?id=1)
+  const parkingId = Number(new URLSearchParams(location.search).get('id')) || 1;
+  fetch('/api/parkings', { cache: 'no-store' })
+    .then((r) => r.json())
+    .then((data) => {
+      const p = data.parkings.find((x) => x.id === parkingId);
+      if (!p) return;
+      $('placeName').textContent = `${p.name} · ${p.address}`;
+      document.title = `${p.name} · Smart Parking`;
+    })
+    .catch((e) => console.warn(e));
 
   let layoutVersion = null;
   let cells = []; // [{ id, poly, marks }]

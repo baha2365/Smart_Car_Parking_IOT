@@ -18,6 +18,10 @@
     </div>
   </header>
 
+  <div id="dbNote" class="db-note" role="status" hidden>
+    The database is not connected, so the map shows the built-in parking. Live numbers still work.
+  </div>
+
   <div id="map" aria-label="Map of Almaty with parkings"></div>
 
   <!-- shown only if Leaflet could not load (no internet) -->
@@ -29,7 +33,6 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
           integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-  <script src="parking-config.js"></script>
   <script src="map.js"></script>
 </body>
 </html>

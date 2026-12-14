@@ -5,7 +5,14 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+
+// Settings from the .env file next to this script (database password etc.), if there is one.
+// (process.loadEnvFile needs Node.js 20.12 or newer.)
+const ENV_FILE = path.join(__dirname, '.env');
+if (fs.existsSync(ENV_FILE) && typeof process.loadEnvFile === 'function') process.loadEnvFile(ENV_FILE);
+
 const { VisionWorker } = require('./vision-worker');
+const db = require('./db');
 
 // ------------------------------------------------------------------ config
 const PORT = Number(process.env.PORT) || 3000;
@@ -62,6 +69,7 @@ function loadLayout() {
     console.warn(`[layout] cannot read ${SLOTS_FILE}: ${e.message}`);
   }
   layoutCache = { mtimeMs: st.mtimeMs, value };
+  if (value) db.syncLayout(value).catch(() => {}); // copy the lots into the database
   return value;
 }
 
@@ -108,6 +116,10 @@ worker.on('result', (r) => {
   state.detectedAt = Date.now();
   state.lastError = null;
   const free = r.slots.length - state.occupied.size;
+  const layout = loadLayout();
+  if (layout && layout.version === r.layoutVersion) {
+    db.recordResult({ total: r.slots.length, occupiedIds: state.occupied, cars: r.cars }).catch(() => {});
+  }
   console.log(
     `[${ts()}] ${free} free / ${state.occupied.size} occupied (${r.cars} vehicles seen, ${r.totalMs} ms)`
   );
@@ -172,8 +184,8 @@ app.get('/api/layout', (req, res) => {
   res.json(layout);
 });
 
-app.get('/api/status', (req, res) => {
-  res.set('Cache-Control', 'no-store');
+// Live state of the camera parking. Used by the web page and the ESP32 DevKit (GET /api/status).
+function currentStatus() {
   const layout = loadLayout();
   const now = Date.now();
   const ageSeconds = state.detectedAt ? Math.round((now - state.detectedAt) / 1000) : null;
@@ -197,7 +209,39 @@ app.get('/api/status', (req, res) => {
       free: layout.slots.length - state.occupied.size,
     };
   }
-  res.json(body);
+  return body;
+}
+
+app.get('/api/status', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(currentStatus());
+});
+
+// All parkings for the map (from PostgreSQL), with live numbers for the camera parking.
+app.get('/api/parkings', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const { fromDatabase, parkings } = await db.listParkings();
+  const live = currentStatus();
+  for (const p of parkings) {
+    p.live = null;
+    if (p.id === db.CAMERA_PARKING_ID) {
+      p.live = { status: live.status, ...(live.summary || {}) };
+      const layout = loadLayout();
+      if (layout) p.totalLots = layout.slots.length;
+    }
+  }
+  res.json({ database: fromDatabase, parkings });
+});
+
+// Saved history of a parking (newest first):  /api/parkings/1/history?limit=50
+app.get('/api/parkings/:id/history', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const id = Number(req.params.id);
+  const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 1000);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'bad parking id' });
+  const rows = await db.history(id, limit);
+  if (rows === null) return res.status(503).json({ error: 'database not connected' });
+  res.json({ parkingId: id, history: rows });
 });
 
 app.get('/health', (req, res) =>
@@ -207,6 +251,7 @@ app.get('/health', (req, res) =>
     lastFrameAt: state.lastFrameAt,
     cameraAddress: latestFrame ? latestFrame.from : null,
     lastError: state.lastError,
+    database: db.status(),
   })
 );
 
@@ -226,10 +271,12 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`  Draw slots on the camera picture:  python vision/draw_slots.py`);
   if (!loadLayout()) console.log('\n  No parking slots yet - run the line above once the camera is sending pictures');
   console.log('');
+  db.start((msg) => console.log(`[${ts()}] ${msg}`));
 });
 
 function shutdown() {
   worker.stop();
+  db.stop();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 1500).unref();
 }

@@ -9,7 +9,9 @@ ESP32-CAM --(POST JPEG every 10 s)--> Node server --(stdin/stdout)--> Python YOL
                                            |                                  |
                                     deletes the picture   <-------- free/occupied per slot
                                            |
-                       Browser  <--  /api/status + /api/layout
+                       Browser  <--  /api/status + /api/layout + /api/parkings
+                                           |
+                                 PostgreSQL (parkings, lots, occupancy history)
 ```
 
 Only the newest picture is ever kept. Each picture is deleted as soon as it has been analysed, a
@@ -20,11 +22,12 @@ newer picture replaces one that is still waiting, and the `frames/` folder is em
 | Path | What it is |
 |---|---|
 | `server.js`, `vision-worker.js` | Node backend (receives pictures, runs the Python worker, serves the API and page) |
+| `db.js`, `database/schema.sql` | PostgreSQL storage: parkings, lots, occupancy history (see `DATABASE.md`) |
+| `.env.example` | Copy to `.env` and put your PostgreSQL password |
 | `vision/detector.py` | YOLO worker (model loaded once, started by Node) |
 | `vision/draw_slots.py` | Draw/edit parking slots on a camera picture |
 | `public/index.html`, `map.js`, `map.css` | Start page: OpenStreetMap map of Almaty (Leaflet) with the parking marker |
 | `public/parking.html`, `app.js`, `style.css` | Parking view: the seat-style map of the spaces |
-| `public/parking-config.js` | Name, address and map position of the parking (change it here) |
 | `esp32_cam_parking/` | Arduino sketch for the ESP32-CAM |
 | `parking_slots.json` | Created by `draw_slots.py` |
 
@@ -60,7 +63,9 @@ Click the corners of each slot, ENTER to finish a slot, S to save. Slot numbers 
 numbers on the web page. Re-run it any time to add or fix slots (`--new` starts from scratch). The
 server notices the change by itself - no restart needed.
 
-**4. Start the server**
+**4. Set up the PostgreSQL database** (one time): follow `DATABASE.md`.
+
+**5. Start the server**
 
 ```bash
 npm start
